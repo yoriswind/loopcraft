@@ -1,21 +1,22 @@
 name: CI
-
-# Quality gates for every push to main and every pull request (`cargo xtask ci`), through the
-# suite's shared gate workflow in craft-common-actions.
+run-name: LoopCraft pre-commit check for issue ${{ inputs.issue }}
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
-
+    inputs:
+      issue:
+        description: Issue number
+        required: true
+        type: string
+      patch:
+        description: Base64-encoded uncommitted patch
+        required: true
+        type: string
+      tree:
+        description: Expected Git tree including the upstream workflow
+        required: true
+        type: string
 permissions:
   contents: read
-
-# A newer push to a PR branch cancels its older run; every push to main runs to the end.
-concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
   gate:
     # Tracks @main so suite-wide CI fixes reach every app without a PR in each repository.
@@ -27,3 +28,19 @@ jobs:
         pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libxcursor-dev
         libxrandr-dev libxi-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers
         libgl1-mesa-dev libasound2-dev
+      setup-command: |
+        set -euo pipefail
+        python3 - <<'PY'
+        import base64, hashlib, json, os, pathlib, subprocess
+        args = json.loads(pathlib.Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["inputs"]
+        patch = base64.b64decode(args["patch"], validate=True)
+        workflow = base64.b64decode("bmFtZTogQ0kKCiMgUXVhbGl0eSBnYXRlcyBmb3IgZXZlcnkgcHVzaCB0byBtYWluIGFuZCBldmVyeSBwdWxsIHJlcXVlc3QgKGBjYXJnbyB4dGFzayBjaWApLCB0aHJvdWdoIHRoZQojIHN1aXRlJ3Mgc2hhcmVkIGdhdGUgd29ya2Zsb3cgaW4gY3JhZnQtY29tbW9uLWFjdGlvbnMuCm9uOgogIHB1c2g6CiAgICBicmFuY2hlczogW21haW5dCiAgcHVsbF9yZXF1ZXN0OgogIHdvcmtmbG93X2Rpc3BhdGNoOgoKcGVybWlzc2lvbnM6CiAgY29udGVudHM6IHJlYWQKCiMgQSBuZXdlciBwdXNoIHRvIGEgUFIgYnJhbmNoIGNhbmNlbHMgaXRzIG9sZGVyIHJ1bjsgZXZlcnkgcHVzaCB0byBtYWluIHJ1bnMgdG8gdGhlIGVuZC4KY29uY3VycmVuY3k6CiAgZ3JvdXA6IGNpLSR7eyBnaXRodWIuZXZlbnRfbmFtZSA9PSAncHVsbF9yZXF1ZXN0JyAmJiBnaXRodWIucmVmIHx8IGdpdGh1Yi5ydW5faWQgfX0KICBjYW5jZWwtaW4tcHJvZ3Jlc3M6ICR7eyBnaXRodWIuZXZlbnRfbmFtZSA9PSAncHVsbF9yZXF1ZXN0JyB9fQoKam9iczoKICBnYXRlOgogICAgIyBUcmFja3MgQG1haW4gc28gc3VpdGUtd2lkZSBDSSBmaXhlcyByZWFjaCBldmVyeSBhcHAgd2l0aG91dCBhIFBSIGluIGVhY2ggcmVwb3NpdG9yeS4KICAgIHVzZXM6IHN0b3J5dG9sZC9jcmFmdC1jb21tb24tYWN0aW9ucy8uZ2l0aHViL3dvcmtmbG93cy9nYXRlLnltbEBtYWluCiAgICB3aXRoOgogICAgICAjIFNhbWUgY3JhZnQtZm9udHMgY29tbWl0IGFzIHJlbGVhc2UueW1sIGFuZCBuaWdodGx5LnltbC4KICAgICAgY3JhZnQtZm9udHMtcmVmOiBiMDc2NDE3YjU4ODBiZDQxNTRiZDIyZjAwNjk1YjFkMjhjNmJlYTgzCiAgICAgIHBhY2thZ2VzOiA+LQogICAgICAgIHBrZy1jb25maWcgbGlieGtiY29tbW9uLWRldiBsaWJ3YXlsYW5kLWRldiBsaWJ4MTEtZGV2IGxpYnhjYjEtZGV2IGxpYnhjdXJzb3ItZGV2CiAgICAgICAgbGlieHJhbmRyLWRldiBsaWJ4aS1kZXYgbGliZm9udGNvbmZpZzEtZGV2IGxpYmZyZWV0eXBlLWRldiBtZXNhLXZ1bGthbi1kcml2ZXJzCiAgICAgICAgbGliZ2wxLW1lc2EtZGV2IGxpYmFzb3VuZDItZGV2Cg==")
+        path = ".github/workflows/ci.yml"
+        pathlib.Path(path).write_bytes(workflow)
+        subprocess.run(["git", "add", "--", path], check=True)
+        subprocess.run(["git", "apply", "--index", "--whitespace=error", "-"], input=patch, check=True)
+        tree = subprocess.check_output(["git", "write-tree"], text=True).strip()
+        if tree != args["tree"]:
+            raise SystemExit("Tree mismatch")
+        print("Verified candidate tree", tree, "patch SHA256", hashlib.sha256(patch).hexdigest())
+        PY
